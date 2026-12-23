@@ -53,3 +53,34 @@ implement `transfer` and `provenance`. See `@absolutejs/onchain-adapters`.
 
 > The local adapter's Attester does **not** verify facts (it's fakeable, for dev only).
 > Real integrity comes from a chain adapter whose Attester re-checks the fact.
+
+## Health
+
+`@absolutejs/onchain/health` gives `@absolutejs/health` one check,
+`onchain_adapters`, and there is nothing to wire: every step of
+`createOnchain` records its outcome, keyed by step and adapter id
+(`wallet:base`, `attest:base`, `mint:local`, `transfer:local`, `read:local`).
+
+```ts
+import { createHealthChecker } from "@absolutejs/health";
+import { createOnchainHealthChecks } from "@absolutejs/onchain/health";
+
+const checker = createHealthChecker({ checks: createOnchainHealthChecks() });
+```
+
+Each step of each adapter is judged by itself. An adapter that isn't
+configured, or a refused token, fails at once; outages, timeouts and a ledger
+that can't be saved fail after repeated failures. A refusal by the rules
+(already claimed, sold out, soulbound, an attestation or fact that doesn't
+check out) is the adapter working: throw `onchainRefusal(message)` from your
+own adapter to say so. Any other error counts as a failure, and an error with
+an `onchainFailure` property (`"configuration"`, `"credentials"`, `"down"`,
+`"timeout"` …) says its kind. The check keeps steps, adapter ids and outcome
+kinds only: never a user, address, seed, fact or key.
+
+The file-backed local ledger refuses to start over a file it can't read or
+parse (it used to start empty and overwrite it), writes each change whole to a
+temporary file and renames it into place, and fails a mint or transfer whose
+write fails instead of keeping it only in memory.
+
+`@absolutejs/health` 0.6 or 0.7 is an optional peer, used for types only.

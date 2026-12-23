@@ -5,3 +5,4 @@ export { createOnchain, edition } from "./core";
 export type { ClaimInput, Onchain } from "./core";
 export { localAdapter } from "./local";
 export type * from "./adapter-kit/index";
+export { onchainRefusal, ONCHAIN_FAILURE } from "./healthLog";
