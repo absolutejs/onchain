@@ -8,8 +8,9 @@
 // Un-forgeable ownership ("can't be faked even by us") requires a real adapter
 // (@absolutejs/onchain-base) whose Attester re-checks `fact` against the source of truth
 // (e.g. the GitHub commit actually exists and you authored it) before signing.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { onchainRefusal } from "./healthLog";
 import type { Attestation, Attester, MintProvider, MintReceipt, OnchainAdapters, ProvenanceEvent, RandomnessProvider, TransferReceipt, WalletProvider } from "./adapter-kit/index";
 
 const fnv = (str: string) => { let h = 2166136261 >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16).padStart(8, "0"); };
@@ -20,9 +21,35 @@ type Ledger = { receipts: Record<string, MintReceipt>; seeds: Record<string, str
 export const localAdapter = (opts: { file?: string; attesterKey?: string } = {}): OnchainAdapters => {
   const key = opts.attesterKey ?? "local-dev-key";
   const empty = (): Ledger => ({ receipts: {}, seeds: {}, counts: {}, provenance: {}, transfers: {} });
-  const load = (): Ledger => { try { const parsed = JSON.parse(readFileSync(opts.file!, "utf8")); return { ...empty(), ...parsed }; } catch { return empty(); } };
-  const save = (l: Ledger) => { if (!opts.file) return; try { mkdirSync(dirname(opts.file), { recursive: true }); writeFileSync(opts.file, JSON.stringify(l)); } catch {} };
-  const mem: Ledger = opts.file ? load() : empty();
+  // A missing ledger starts empty. One that can't be read or parsed refuses to start:
+  // starting empty would overwrite every recorded mint on the next save.
+  const load = (file: string): Ledger => {
+    let text: string;
+    try { text = readFileSync(file, "utf8"); }
+    catch (error) {
+      if (error instanceof Error && Reflect.get(error, "code") === "ENOENT") return empty();
+      throw new Error("onchain: the local ledger file can't be read", { cause: error });
+    }
+    try { return { ...empty(), ...JSON.parse(text) }; }
+    catch (error) { throw new Error("onchain: the local ledger file isn't valid JSON; refusing to start over it", { cause: error }); }
+  };
+  // Written whole to a temporary file, then renamed over the ledger, so a crash never
+  // leaves half a ledger. A failed write throws: the change it carried didn't happen.
+  const save = (l: Ledger) => {
+    if (!opts.file) return;
+    mkdirSync(dirname(opts.file), { recursive: true });
+    const temporary = `${opts.file}.${process.pid}.tmp`;
+    writeFileSync(temporary, JSON.stringify(l));
+    renameSync(temporary, opts.file);
+  };
+  const mem: Ledger = opts.file ? load(opts.file) : empty();
+  // Apply a change to a copy, save it, and only then make it the ledger.
+  const commit = (change: (ledger: Ledger) => void) => {
+    const next = structuredClone(mem);
+    change(next);
+    save(next);
+    Object.assign(mem, next);
+  };
 
   const wallet: WalletProvider = {
     id: "local",
@@ -39,17 +66,18 @@ export const localAdapter = (opts: { file?: string; attesterKey?: string } = {})
   const mint: MintProvider = {
     id: "local",
     mint: async (att, mintOpts) => {
-      if (!(await attester.verify(att))) throw new Error("onchain: invalid attestation (refusing to mint)");
-      if (mem.seeds[att.seed]) throw new Error("onchain: seed already minted (each is one-and-done)");
+      if (!(await attester.verify(att))) throw onchainRefusal("onchain: invalid attestation (refusing to mint)");
+      if (mem.seeds[att.seed]) throw onchainRefusal("onchain: seed already minted (each is one-and-done)");
       const serial = (mem.counts[att.archetype] ?? 0) + 1;
       const supply = mintOpts.maxSupply ?? serial;             // no cap ⇒ open edition (supply = count so far)
-      if (mintOpts.maxSupply !== undefined && serial > mintOpts.maxSupply) throw new Error("onchain: edition sold out");
-      mem.counts[att.archetype] = serial;
+      if (mintOpts.maxSupply !== undefined && serial > mintOpts.maxSupply) throw onchainRefusal("onchain: edition sold out");
       const tokenId = `${att.archetype}#${serial}`;
       const receipt: MintReceipt = { tokenId, archetype: att.archetype, seed: att.seed, owner: att.subject, originOwner: att.subject, serial, supply, soulbound: mintOpts.soulbound ?? true, mintedAt: Date.now() };
-      mem.receipts[tokenId] = receipt; mem.seeds[att.seed] = tokenId; save(mem);
-      mem.provenance[tokenId] = [{ tokenId, sequence: 1, kind: "mint", from: null, to: att.subject, reason: "earned", occurredAt: receipt.mintedAt }];
-      save(mem);
+      commit((ledger) => {
+        ledger.counts[att.archetype] = serial;
+        ledger.receipts[tokenId] = receipt; ledger.seeds[att.seed] = tokenId;
+        ledger.provenance[tokenId] = [{ tokenId, sequence: 1, kind: "mint", from: null, to: att.subject, reason: "earned", occurredAt: receipt.mintedAt }];
+      });
       return receipt;
     },
     ownerOf: async (tokenId) => mem.receipts[tokenId]?.owner ?? null,
@@ -59,16 +87,18 @@ export const localAdapter = (opts: { file?: string; attesterKey?: string } = {})
       const previous = mem.transfers[input.settlementRef];
       if (previous) return previous;
       const receipt = mem.receipts[input.tokenId];
-      if (!receipt) throw new Error("onchain: token not found");
-      if (receipt.soulbound) throw new Error("onchain: soulbound token cannot be transferred");
-      if (receipt.owner !== input.from) throw new Error("onchain: transfer owner mismatch");
-      if (input.from === input.to) throw new Error("onchain: cannot transfer to current owner");
+      if (!receipt) throw onchainRefusal("onchain: token not found");
+      if (receipt.soulbound) throw onchainRefusal("onchain: soulbound token cannot be transferred");
+      if (receipt.owner !== input.from) throw onchainRefusal("onchain: transfer owner mismatch");
+      if (input.from === input.to) throw onchainRefusal("onchain: cannot transfer to current owner");
       const transferredAt = Date.now();
       const result: TransferReceipt = { ...input, transferredAt };
-      mem.receipts[input.tokenId] = { ...receipt, owner: input.to, originOwner: receipt.originOwner ?? receipt.owner };
-      const history = mem.provenance[input.tokenId] ?? [{ tokenId: input.tokenId, sequence: 1, kind: "mint" as const, from: null, to: receipt.originOwner ?? receipt.owner, reason: "earned" as const, occurredAt: receipt.mintedAt }];
+      const history = [...(mem.provenance[input.tokenId] ?? [{ tokenId: input.tokenId, sequence: 1, kind: "mint" as const, from: null, to: receipt.originOwner ?? receipt.owner, reason: "earned" as const, occurredAt: receipt.mintedAt }])];
       history.push({ tokenId: input.tokenId, sequence: history.length + 1, kind: "transfer", from: input.from, to: input.to, reason: input.reason, settlementRef: input.settlementRef, occurredAt: transferredAt });
-      mem.provenance[input.tokenId] = history; mem.transfers[input.settlementRef] = result; save(mem);
+      commit((ledger) => {
+        ledger.receipts[input.tokenId] = { ...receipt, owner: input.to, originOwner: receipt.originOwner ?? receipt.owner };
+        ledger.provenance[input.tokenId] = history; ledger.transfers[input.settlementRef] = result;
+      });
       return result;
     },
     provenance: async (tokenId) => [...(mem.provenance[tokenId] ?? [])]
