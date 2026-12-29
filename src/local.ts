@@ -1,6 +1,6 @@
 // The built-in LOCAL adapter — a complete, in-memory (optionally file-backed) implementation
 // of the contract. Use it for development, tests, and fully off-chain play: real editions,
-// seed uniqueness, soulbound-by-construction (there is no transfer method). It is the only
+// seed uniqueness, soulbound by default. It is the only
 // adapter you can run with zero setup.
 //
 // ⚠️ Integrity note: the local Attester does NOT independently verify `fact` (it trusts the
@@ -42,10 +42,17 @@ export const localAdapter = (opts: { file?: string; attesterKey?: string } = {})
     writeFileSync(temporary, JSON.stringify(l));
     renameSync(temporary, opts.file);
   };
-  const mem: Ledger = opts.file ? load(opts.file) : empty();
+  // JSON parsing and structuredClone both restore Object.prototype. Keep every
+  // index a dictionary so arbitrary identifiers survive saves and restarts.
+  const dictionaries = (ledger: Ledger) => {
+    for (const index of [ledger.receipts, ledger.seeds, ledger.counts, ledger.provenance, ledger.transfers])
+      Object.setPrototypeOf(index, null);
+    return ledger;
+  };
+  const mem = dictionaries(opts.file ? load(opts.file) : empty());
   // Apply a change to a copy, save it, and only then make it the ledger.
   const commit = (change: (ledger: Ledger) => void) => {
-    const next = structuredClone(mem);
+    const next = dictionaries(structuredClone(mem));
     change(next);
     save(next);
     Object.assign(mem, next);
@@ -78,14 +85,19 @@ export const localAdapter = (opts: { file?: string; attesterKey?: string } = {})
         ledger.receipts[tokenId] = receipt; ledger.seeds[att.seed] = tokenId;
         ledger.provenance[tokenId] = [{ tokenId, sequence: 1, kind: "mint", from: null, to: att.subject, reason: "earned", occurredAt: receipt.mintedAt }];
       });
-      return receipt;
+      return { ...receipt };
     },
     ownerOf: async (tokenId) => mem.receipts[tokenId]?.owner ?? null,
     isSeedUsed: async (seed) => Boolean(mem.seeds[seed]),
-    ownedBy: async (owner) => Object.values(mem.receipts).filter((r) => r.owner === owner),
+    ownedBy: async (owner) => Object.values(mem.receipts).filter((r) => r.owner === owner).map((r) => ({ ...r })),
     transfer: async (input) => {
       const previous = mem.transfers[input.settlementRef];
-      if (previous) return previous;
+      if (previous) {
+        if (previous.tokenId !== input.tokenId || previous.from !== input.from ||
+            previous.to !== input.to || previous.reason !== input.reason)
+          throw onchainRefusal("onchain: settlement reference already used for another transfer");
+        return { ...previous };
+      }
       const receipt = mem.receipts[input.tokenId];
       if (!receipt) throw onchainRefusal("onchain: token not found");
       if (receipt.soulbound) throw onchainRefusal("onchain: soulbound token cannot be transferred");
@@ -99,9 +111,9 @@ export const localAdapter = (opts: { file?: string; attesterKey?: string } = {})
         ledger.receipts[input.tokenId] = { ...receipt, owner: input.to, originOwner: receipt.originOwner ?? receipt.owner };
         ledger.provenance[input.tokenId] = history; ledger.transfers[input.settlementRef] = result;
       });
-      return result;
+      return { ...result };
     },
-    provenance: async (tokenId) => [...(mem.provenance[tokenId] ?? [])]
+    provenance: async (tokenId) => (mem.provenance[tokenId] ?? []).map((event) => ({ ...event }))
   };
 
   const randomness: RandomnessProvider = {
