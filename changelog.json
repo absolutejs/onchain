@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "added",
+					"summary": "Review adapter contracts, claim and transfer calls, editions and health configuration in Doctor.",
+					"symbols": [
+						"createOnchain"
+					]
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.2.3"
+		},
+		{
+			"changes": [
+				{
 					"kind": "fixed",
 					"summary": "Keep local ledger snapshots independent, preserve arbitrary identifiers and refuse conflicting settlement retries.",
 					"symbols": [
