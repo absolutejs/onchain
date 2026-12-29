@@ -1,6 +1,6 @@
 {
   "name": "@absolutejs/onchain",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "homepage": "https://github.com/absolutejs/onchain",
   "bugs": {
     "url": "https://github.com/absolutejs/onchain/issues"
@@ -35,13 +35,15 @@
       "types": "./dist/health.d.ts",
       "import": "./dist/health.js",
       "default": "./dist/health.js"
-    }
+    },
+    "./diagnostics": "./diagnostics.mjs"
   },
   "files": [
     "CHANGELOG.md",
     "README.md",
     "changelog.json",
-    "dist"
+    "dist",
+    "diagnostics.mjs"
   ],
   "scripts": {
     "build": "rm -rf dist && bun build src/index.ts src/adapter-kit/index.ts src/health.ts src/manifest.ts --external @absolutejs/health --root ./src --outdir dist --sourcemap --target=bun && tsc --project tsconfig.build.json && absolute-manifest emit",
@@ -71,7 +73,9 @@
     "typebox": "^1.4.8"
   },
   "absolutejs": {
-    "manifestContract": 2
+    "manifestContract": 2,
+    "doctorContract": 1,
+    "doctorHostChecks": true
   },
   "peerDependencies": {
     "@absolutejs/health": ">=0.6.0 <0.8.0"

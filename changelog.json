@@ -6,6 +6,16 @@
 			"changes": [
 				{
 					"kind": "added",
+					"summary": "Ship offline onchain diagnostics through the ./diagnostics export for Doctor 0.147.0 and later."
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.2.1"
+		},
+		{
+			"changes": [
+				{
+					"kind": "added",
 					"summary": "@absolutejs/onchain/health: an onchain_adapters check for @absolutejs/health, recorded per step and adapter by createOnchain; onchainRefusal marks a refusal by the rules, which isn't a failure",
 					"symbols": [
 						"onchainRefusal"
