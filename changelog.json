@@ -5,6 +5,19 @@
 		{
 			"changes": [
 				{
+					"kind": "fixed",
+					"summary": "Keep local ledger snapshots independent, preserve arbitrary identifiers and refuse conflicting settlement retries.",
+					"symbols": [
+						"localAdapter"
+					]
+				}
+			],
+			"date": "2026-12-29",
+			"version": "0.2.2"
+		},
+		{
+			"changes": [
+				{
 					"kind": "added",
 					"summary": "Ship offline onchain diagnostics through the ./diagnostics export for Doctor 0.147.0 and later."
 				}

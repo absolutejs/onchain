@@ -60,3 +60,45 @@ describe("onchain core + local adapter", () => {
     await expect(oc.transfer("alice", "bob", { tokenId: minted.tokenId, reason: "gift", settlementRef: "gift:1" })).rejects.toThrow(/soulbound/);
   });
 });
+
+test("local reads and writes return detached snapshots", async () => {
+  const oc = createOnchain(localAdapter());
+  const minted = await oc.claim("a", { seed: "sample", archetype: "badge", fact: "award" });
+  minted.soulbound = false;
+  (await oc.inventory("a"))[0]!.owner = "edited";
+  (await oc.provenance(minted.tokenId))[0]!.sequence = 99;
+  expect((await oc.inventory("a"))[0]?.soulbound).toBe(true);
+  expect((await oc.provenance(minted.tokenId))[0]?.sequence).toBe(1);
+});
+
+test("settlement retries require the same transfer and preserve the receipt", async () => {
+  const oc = createOnchain(localAdapter());
+  const { tokenId } = await oc.claim("a", { seed: "sample", archetype: "badge", fact: "award", soulbound: false });
+  const input = { tokenId, settlementRef: "1", reason: "gift" as const };
+  const first = await oc.transfer("a", "b", input);
+  await expect(oc.transfer("a", "c", input)).rejects.toThrow(/settlement/);
+  await expect(oc.transfer("c", "b", input)).rejects.toThrow(/settlement/);
+  await expect(oc.transfer("a", "b", { ...input, tokenId: "other" })).rejects.toThrow(/settlement/);
+  await expect(oc.transfer("a", "b", { ...input, reason: "trade" })).rejects.toThrow(/settlement/);
+  first.to = "edited";
+  const retry = await oc.transfer("a", "b", input);
+  expect(retry.to).not.toBe("edited");
+  retry.from = "edited";
+  expect((await oc.transfer("a", "b", input)).from).not.toBe("edited");
+  expect(await oc.provenance(tokenId)).toHaveLength(2);
+});
+
+test("ledger identifiers are ordinary data even when they match inherited names", async () => {
+  const oc = createOnchain(localAdapter());
+  for (const seed of ["constructor", "toString", "__proto__"]) {
+    expect(await oc.owns(seed)).toBe(false);
+    expect(await oc.provenance(seed)).toEqual([]);
+    const minted = await oc.claim("a", { seed, archetype: seed, fact: "award", soulbound: false });
+    expect(minted.serial).toBe(1);
+    expect(await oc.owns(seed)).toBe(true);
+    const input = { tokenId: minted.tokenId, settlementRef: seed, reason: "gift" as const };
+    const moved = await oc.transfer("a", "b", input);
+    expect(moved.tokenId).toBe(minted.tokenId);
+    expect(await oc.transfer("a", "b", input)).toEqual(moved);
+  }
+});
