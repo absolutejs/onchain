@@ -22,7 +22,7 @@ describe("onchain core + local adapter", () => {
   test("a seed mints exactly once — no dupes, no re-pull", async () => {
     const oc = createOnchain(localAdapter());
     await oc.claim("a", { seed: "dup", fact: "f", archetype: "x", maxSupply: 1 });
-    expect(oc.claim("b", { seed: "dup", fact: "f", archetype: "x", maxSupply: 1 })).rejects.toThrow();
+    await expect(oc.claim("b", { seed: "dup", fact: "f", archetype: "x", maxSupply: 1 })).rejects.toThrow();
     expect(await oc.owns("dup")).toBe(true);
   });
 
